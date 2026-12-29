@@ -81,11 +81,12 @@ block_size = 16 # maximum number of tokens for each name (note: the longest name
 # directly assume sparsity: each neuron gets a few random synapses
 synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)] # from neuron j to neuron i
 matrix = lambda nout, nin, std=0.08: [[Value(random.gauss(0, std)) for _ in range(nin)] for _ in range(nout)]
+# Gx and Gy start larger than the other weights, because with small values many neurons become silent in the first steps
 state_dict = {
     'wte': [[Value(abs(random.gauss(0, 0.08))) for _ in range(n_neuron)] for _ in range(vocab_size)], # starts positive, because relu blocks learning for negative values
     'lm_head': matrix(vocab_size, n_neuron),
-    'Gx': matrix(1, len(synapses)), # for each synapse: does neuron j excite (> 0) or inhibit (< 0) neuron i?
-    'Gy': matrix(1, len(synapses)), # for each synapse: the same question, but for signals that come from the memory
+    'Gx': matrix(1, len(synapses), std=0.3), # for each synapse: does neuron j excite (> 0) or inhibit (< 0) neuron i?
+    'Gy': matrix(1, len(synapses), std=0.3), # for each synapse: the same question, but for signals that come from the memory
     'Gs': [[Value(1.0) for _ in synapses]], # for each synapse: how strongly does it write to the memory?
 }
 params = [p for mat in state_dict.values() for row in mat for p in row] # flatten params into a single list[Value]

@@ -16,12 +16,12 @@ The script downloads a list of names, trains on 1,000 of them in one to two minu
 ```
 num params: 6528
 num neurons: 64, num synapses: 1024 of 4096 possible
-step 1000 / 1000 | loss 2.3829 | active neurons  12%
+step 1000 / 1000 | loss 2.3322 | active neurons  14%
 --- inference (new, hallucinated names) ---
-sample  1: sodon
+sample  1: shaylon
 sample  2: alana
-sample  3: ainan
-sample  4: deryn
+sample  3: kalan
+sample  4: miora
 ```
 
 ## How it works
@@ -93,14 +93,14 @@ Loss on 1,000 names that the models did not see in training (mean of 8 seeds, wi
 | Model | 1,000 steps | 4,000 steps |
 |---|---|---|
 | microgpt | 2.38 [2.38, 2.39] | 2.30 [2.29, 2.31] |
-| **microbdh** | 2.40 [2.39, 2.42] | 2.33 [2.32, 2.35] |
-| microbdh without memory (`decay = 0`) | 2.54 [2.53, 2.54] | 2.50 [2.50, 2.51] |
-| microbdh without `rmsnorm` | 2.48 [2.47, 2.51] | 2.37 [2.33, 2.40] |
+| **microbdh** | 2.38 [2.37, 2.40] | 2.31 [2.31, 2.32] |
+| microbdh without memory (`decay = 0`) | 2.53 [2.53, 2.53] | 2.50 [2.49, 2.50] |
+| microbdh without `rmsnorm` | 2.46 [2.45, 2.49] | 2.36 [2.34, 2.39] |
 | counts of letter pairs in all 31,033 training names | 2.46 | 2.46 |
 
 - **The memory is useful:** without it, microbdh is worse than the counts of letter pairs.
-- **Few neurons are active:** after 1,000 steps, 20% to 29% of `X` and 7% to 10% of `Y` are active, depending on the layer.
-- **The memory is not precise:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.53 in layer 1 and 0.67 in layer 2. Thus the read step is nearer to a fading sum of the past than to an exact lookup.
+- **Few neurons are active:** after 1,000 steps, 26% to 44% of `X` and 12% to 19% of `Y` are active, depending on the layer.
+- **The memory is not precise:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.55 in layer 1 and 0.73 in layer 2. Thus the read step is nearer to a fading sum of the past than to an exact lookup.
 
 ## Checks
 

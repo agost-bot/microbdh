@@ -65,11 +65,11 @@ def gpt(P, tokens):
     return x @ P['lm_head'].T
 
 def init_bdh(vocab_size):
-    n, w = N_NEURON, lambda *shape: torch.randn(*shape) * 0.08
+    n, w = N_NEURON, lambda *shape, std=0.08: torch.randn(*shape) * std
     mask = torch.zeros(n, n)
     for j in range(n): mask[torch.randperm(n)[:N_SYNAPSE], j] = 1
     return {'wte': w(vocab_size, n).abs(), 'lm_head': w(vocab_size, n),
-            'Gx': w(n, n), 'Gy': w(n, n), 'Gs': torch.ones(n, n), 'mask': mask}
+            'Gx': w(n, n, std=0.3), 'Gy': w(n, n, std=0.3), 'Gs': torch.ones(n, n), 'mask': mask}
 
 def init_gpt(vocab_size):
     w = lambda *shape: torch.randn(*shape) * 0.08
