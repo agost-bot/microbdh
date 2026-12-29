@@ -1,7 +1,6 @@
-# microbdh
-microgpt for BDH
+# microbdh: microgpt for bdh
 
-A minimal implementation of the graph form of BDH (Eq. 6 of [the paper](https://arxiv.org/abs/2509.26507)), with a few random synapses for each neuron and RMSNorm added so it trains well. The paper's experiments use BDH-GPU, a low-rank version that scales to far more neurons. This is for understanding the mechanism, not for reproducing those results.
+A minimal implementation of the graph form of BDH (Eq. 6 of [the original paper](https://arxiv.org/abs/2509.26507)), with a few random synapses for each neuron and RMSNorm added so it trains well. The paper's experiments use BDH-GPU, a low-rank version that scales to far more neurons. This is for understanding the mechanism, not for reproducing those results.
 
 The model, the training, and the sampling are in one file, [`microbdh.py`](microbdh.py), which has no dependencies. All parts that are not BDH come from [microgpt](https://gist.github.com/karpathy/8627fe009c40f57531cb18360106ce95) by Andrej Karpathy.
 
@@ -35,27 +34,42 @@ BDH is a graph. The nodes are neurons, and the edges are synapses. Each synapse 
 
 For each token, the token first activates some neurons (`Y`), and these neurons send signals to others (`X`). Then each layer does four steps:
 
-| Step | Code | In Eq. 6 |
+| Step | Code | Eq. 6 |
 |---|---|---|
-| **Read** the memory | `A = sigma · X` | σ<sub>t-1</sub> x<sub>t,l</sub> |
-| **Write** to the memory | `new += X[j] * Y[i] * Gs` | (y<sub>t,l-1</sub> x<sub>t,l</sub><sup>T</sup>) ⊙ G<sub>s</sub> |
-| **Select** neurons | `Y = relu(Gy · A) * X` | y<sub>t,l</sub> = (G<sub>y</sub> σ<sub>t-1</sub> x<sub>t,l</sub>)<sub>+</sub> ⊙ x<sub>t,l</sub> |
-| **Send** signals | `X += relu(Gx · Y)` | x<sub>t,l+1</sub> = x<sub>t,l</sub> + (G<sub>x</sub> y<sub>t,l</sub>)<sub>+</sub> |
+| **Read** the memory | `A = propagate(X, sigma)` | $`\sigma_{t-1} \times x_{t,l}`$ |
+| **Write** to the memory | `new[j, i] += X[j] * Y[i] * relu(Gs[j, i])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
+| **Select** neurons | `Y = rmsnorm(relu(propagate(rmsnorm(A), Gy)) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
+| **Send** signals | `X = X + relu(propagate(Y, Gx))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
 
-`new` starts at zero for each token. After the last layer, `sigma = (sigma + new) * decay`. Thus a token reads only what earlier tokens wrote. The table omits `rmsnorm` and the `relu` that keeps `Gs` positive.
+The symbols in the formulas, here and in the rest of this file:
+
+- $`\times`$ is matrix multiplication. In the code, `propagate(X, sigma)` calculates $`\sigma \times x`$ synapse by synapse.
+- $`\cdot`$ is the dot product of two vectors.
+- $`\odot`$ multiplies element by element.
+- $`(\ldots)_+`$ is `relu`: it replaces negative values with zero.
+- $`t`$ is the position of the token, and $`l`$ is the layer.
+
+Two operations are in the code but not in Eq. 6. `rmsnorm` keeps the activity at a constant scale. The `relu` on `Gs` makes sure that a write never makes the memory negative.
+
+`new` starts at zero for each token. After the last layer, `sigma = (sigma + new) * decay`. Thus a token reads only what earlier tokens wrote.
 
 The write step is Hebbian learning: a synapse gets stronger when the neurons at its two ends are active together.
 
 ### The read step is attention
 
-Suppose that all neurons are connected and that `Gs = 1`. With one layer, `sigma` is then a sum over the past tokens `s`:
+Suppose that all neurons are connected, that there is one layer, and that $`G_s = 1`$. Let $`x_s`$ and $`y_s`$ be the `X` and `Y` of token $`s`$. Each token adds one matrix to the memory, and this matrix fades with each later token. Thus the memory that token $`t`$ reads is a sum over all earlier tokens:
 
-```
-sigma     = sum over s of  decay^(t-s) * Y_s X_s^T
-sigma · X = sum over s of  decay^(t-s) * Y_s * (X_s · X)
+```math
+\sigma_{t-1} = \sum_{s < t} \text{decay}^{\,t-s} \; (y_s \times x_s^T)
 ```
 
-The dot product `X_s · X` measures how similar a past token is to the current token. Each past token gives back its `Y_s` in proportion to this similarity. This is attention without softmax: `X` is the query and the key, and `Y` is the value. With sparse synapses, each neuron `i` sees only the part of `X` that its synapses carry.
+The read step multiplies this memory by $`x_t`$. In each term, $`x_s^T \times x_t`$ is a single number, the dot product $`x_s \cdot x_t`$:
+
+```math
+\sigma_{t-1} \times x_t = \sum_{s < t} \underbrace{\text{decay}^{\,t-s}}_{\text{how recent}} \; \underbrace{(x_s \cdot x_t)}_{\text{how similar}} \; \underbrace{y_s}_{\text{value}}
+```
+
+Thus each earlier token gives back its $`y_s`$, and it counts more if it is recent and similar to the current token. This is attention without softmax: $`x_t`$ is the query, $`x_s`$ is the key, and $`y_s`$ is the value. With sparse synapses, each neuron `i` sees only the part of `X` that its synapses carry.
 
 ### From microgpt to microbdh
 
@@ -71,9 +85,9 @@ The dot product `X_s · X` measures how similar a past token is to the current t
 
 BDH-GPU uses the same steps, but it does not store the synapses:
 
-- `Gx = Dx·E` and `Gy = Dy·E`, where `E`, `Dx`, and `Dy` are small matrices. All neurons are connected, but the weights are low-rank.
-- BDH-GPU sets `Gs = 1` for all pairs. Here, each synapse learns its own `Gs`.
-- Because `Gs = 1`, BDH-GPU can store a smaller matrix in place of `sigma`. Without its normalization, this matrix is exactly `E·sigma`.
+- $`G_x = D_x \times E`$ and $`G_y = D_y \times E`$, where $`E`$, $`D_x`$, and $`D_y`$ are small matrices. All neurons are connected, but the weights are low-rank.
+- BDH-GPU sets $`G_s = 1`$ for all pairs. Here, each synapse learns its own `Gs`.
+- Because $`G_s = 1`$, BDH-GPU can store a smaller matrix in place of $`\sigma`$. Without its normalization, this matrix is exactly $`E \times \sigma`$.
 
 ## Differences from the paper
 
