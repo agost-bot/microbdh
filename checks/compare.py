@@ -15,6 +15,7 @@ The models are in PyTorch matrix form, because many runs in pure Python are slow
 checks/gradients.py shows that the matrix form of BDH gives the same results as microbdh.py.
 """
 
+import hashlib
 import math
 import os
 import random
@@ -78,12 +79,18 @@ def init_gpt(vocab_size):
 
 # --- training and evaluation ---
 
-def load_names():
+def check_input():
+    """Download input.txt if it is missing, and make sure that it is complete. Return its path."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'input.txt')
     if not os.path.exists(path):
         urllib.request.urlretrieve('https://raw.githubusercontent.com/karpathy/makemore/988aa59/names.txt', path)
-    names = [line.strip() for line in open(path) if line.strip()]
-    assert len(names) == 32033, 'input.txt is not complete: delete it and run this again'
+    checksum = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+    assert checksum == '0a30b5557f192f32ab962680889aac5f6fda0f4cecf40a6d0b5694f58ea8cc4d', \
+        'input.txt is not complete or has changes: delete it and run this again'
+    return path
+
+def load_names():
+    names = [line.strip() for line in open(check_input()) if line.strip()]
     random.Random(42).shuffle(names)
     held_out = names[-1000:]
     test_names = set(held_out)

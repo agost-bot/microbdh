@@ -24,6 +24,7 @@ import compare
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 
 def load_microbdh():
+    compare.check_input()
     os.chdir(ROOT)
     source = open('microbdh.py').read()
     code, marker, _ = source.partition('# Let there be Adam')
