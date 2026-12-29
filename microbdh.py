@@ -1,6 +1,8 @@
 """
-Train a BDH (Dragon Hatchling) and generate text with it, in pure Python without dependencies.
+Self-contained implementation of a BDH (Dragon Hatchling) model.
+Includes training on a toy dataset and text generation.
 This file is the graph form of BDH: neurons, synapses, and local rules (Eq. 6 of https://arxiv.org/abs/2509.26507).
+Implemented in pure Python without dependencies.
 
 Everything that is not BDH comes from microgpt by @karpathy
 https://gist.github.com/karpathy/8627fe009c40f57531cb18360106ce95
@@ -10,10 +12,11 @@ import os
 import math
 import random
 
-# Make the random numbers, and thus the results, the same in each run
+# Make the results deterministic
 random.seed(42)
 
-# The dataset is a list of 32,033 first names, one for each line. Download it if it is missing, then load and shuffle the names.
+# The dataset is a list of 32,033 first names, one for each line.
+# Download it if it is missing, then load and shuffle the names.
 if not os.path.exists('input.txt'):
     import urllib.request
     names_url = 'https://raw.githubusercontent.com/karpathy/makemore/988aa59/names.txt'
@@ -22,8 +25,8 @@ docs = [line.strip() for line in open('input.txt') if line.strip()]
 random.shuffle(docs)
 print(f"num docs: {len(docs)}")
 
-# The tokenizer gives each character an integer (its token id), so that the model can work with text
-# The unique characters in the dataset become token ids 0..n-1
+# The tokenizer gives each character an integer (its token id), so that the model can work with text.
+# The unique characters in the dataset become token ids 0..n-1.
 uchars = sorted(set(''.join(docs)))
 # Token id for the special Beginning of Sequence (BOS) token, which also marks the end of a name
 BOS = len(uchars)
@@ -31,7 +34,7 @@ BOS = len(uchars)
 vocab_size = len(uchars) + 1
 print(f"vocab size: {vocab_size}")
 
-# Autograd: a Value remembers how it was calculated, so that the chain rule can find the gradients
+# Autograd: a Value remembers how it was calculated, so that the chain rule can find the gradients.
 class Value:
     # Use less memory for each object
     __slots__ = ('data', 'grad', '_children', '_local_grads')
@@ -97,19 +100,25 @@ block_size = 16
 # Directly assume sparsity: each neuron gets a few random synapses, (j, i) goes from neuron j to neuron i
 synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)]
 
-# The parameters are what the model learns in training, they start with random values
-matrix = lambda nout, nin, std=0.08: [[Value(random.gauss(0, std)) for _ in range(nin)] for _ in range(nout)]
+# Make a matrix of random values, positive and negative.
+# The default std of 0.08 comes from microgpt.
+def random_matrix(nout, nin, std=0.08):
+    return [[Value(random.gauss(0, std)) for _ in range(nin)] for _ in range(nout)]
+
+# These are the parameters that the model learns in training
 state_dict = {
-    # For each token: which neurons does it activate? Starts positive, because relu blocks learning for negative values
-    'wte': [[Value(abs(random.gauss(0, 0.08))) for _ in range(n_neuron)] for _ in range(vocab_size)],
-    # For each token: which active neurons predict it?
-    'lm_head': matrix(vocab_size, n_neuron),
-    # Gx and Gy start larger than the other weights, because with small values many neurons become silent in the first steps
-    # For each synapse: does neuron j excite (> 0) or inhibit (< 0) neuron i?
-    'Gx': matrix(1, len(synapses), std=0.3),
-    # For each synapse: the same question, but for signals that come from the memory
-    'Gy': matrix(1, len(synapses), std=0.3),
-    # For each synapse: how strongly does it write to the memory?
+    # Word token embedding, the first layer. For each token: which neurons does it activate?
+    # Starts positive, because relu blocks learning for negative values
+    'wte': [[Value(abs(w.data)) for w in row] for row in random_matrix(vocab_size, n_neuron)],
+    # Language model head, the last layer. For each token: which active neurons predict it?
+    'lm_head': random_matrix(vocab_size, n_neuron),
+
+    # Gx determines for each synapse whether neuron j excites (> 0) or inhibits (< 0) neuron i
+    # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
+    'Gx': random_matrix(1, len(synapses), std=0.3),
+    # Gy does the same as Gx, but for signals that come from the memory
+    'Gy': random_matrix(1, len(synapses), std=0.3),
+    # Gs determines for each synapse how strongly it writes to the memory
     'Gs': [[Value(1.0) for _ in synapses]],
 }
 # Put all parameters into a single list
