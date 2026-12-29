@@ -83,8 +83,11 @@ def load_names():
     if not os.path.exists(path):
         urllib.request.urlretrieve('https://raw.githubusercontent.com/karpathy/makemore/988aa59/names.txt', path)
     names = [line.strip() for line in open(path) if line.strip()]
+    assert len(names) == 32033, 'input.txt is not complete: delete it and run this again'
     random.Random(42).shuffle(names)
-    return names[:-1000], names[-1000:]
+    held_out = names[-1000:]
+    test_names = set(held_out)
+    return [name for name in names[:-1000] if name not in test_names], held_out # some names occur more than one time
 
 def batch(names, chars):
     """Token ids and targets. Targets after the end of a name are -100, so the loss ignores them."""

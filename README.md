@@ -11,7 +11,7 @@ The model, the training, and the sampling are in one file, [`microbdh.py`](micro
 python microbdh.py
 ```
 
-The script downloads a list of names, trains on 1,000 of them in one to two minutes, and then invents 20 new names:
+The script downloads a list of names, trains on 1,000 of them in one to two minutes, and then generates 20 names:
 
 ```
 num params: 6528
@@ -73,12 +73,12 @@ BDH-GPU uses the same steps, but it does not store the synapses:
 
 - `Gx = Dx·E` and `Gy = Dy·E`, where `E`, `Dx`, and `Dy` are small matrices. All neurons are connected, but the weights are low-rank.
 - BDH-GPU sets `Gs = 1` for all pairs. Here, each synapse learns its own `Gs`.
-- Because `Gs = 1`, BDH-GPU can store the smaller matrix `E·sigma` in place of `sigma`.
+- Because `Gs = 1`, BDH-GPU can store a smaller matrix in place of `sigma`. Without its normalization, this matrix is exactly `E·sigma`.
 
 ## Differences from the paper
 
 - **Sparse graph:** each neuron gets 16 random synapses, and they do not change. In the paper, training would also select the edges. Set `n_synapse = n_neuron` for the full graph.
-- **One set of synapses:** `Gx`, `Gy`, `Gs`, and `sigma` use the same connections. In the paper, each one can have its own graph.
+- **One set of synapses:** `Gx`, `Gy`, `Gs`, and `sigma` use the same connections. In the paper, `Gx`, `Gy`, and `Gs` can each have their own graph, and `sigma` uses the graph of `Gs`.
 - **One memory:** all layers use the same `sigma`. In Eq. 6, each layer has its own. The paper says that one memory "does not fundamentally change the operation".
 - **Signed weights:** one signed weight replaces the separate excitatory and inhibitory weights. The calculation is the same.
 - **`rmsnorm`:** Eq. 6 has no normalization. `rmsnorm` is also not a local rule, because it needs the activity of all neurons.
@@ -92,15 +92,15 @@ Loss on 1,000 names that the models did not see in training (mean of 8 seeds, wi
 
 | Model | 1,000 steps | 4,000 steps |
 |---|---|---|
-| microgpt | 2.38 [2.38, 2.39] | 2.30 [2.29, 2.31] |
-| **microbdh** | 2.38 [2.37, 2.40] | 2.31 [2.31, 2.32] |
-| microbdh without memory (`decay = 0`) | 2.53 [2.53, 2.53] | 2.50 [2.49, 2.50] |
-| microbdh without `rmsnorm` | 2.46 [2.45, 2.49] | 2.36 [2.34, 2.39] |
-| counts of letter pairs in all 31,033 training names | 2.46 | 2.46 |
+| microgpt | 2.381 [2.375, 2.389] | 2.301 [2.295, 2.307] |
+| **microbdh** | 2.384 [2.370, 2.404] | 2.313 [2.308, 2.323] |
+| microbdh without memory (`decay = 0`) | 2.530 [2.528, 2.532] | 2.497 [2.494, 2.500] |
+| microbdh without `rmsnorm` | 2.464 [2.444, 2.501] | 2.355 [2.328, 2.408] |
+| counts of letter pairs in all 30,881 training names | 2.463 | 2.463 |
 
 - **The memory is useful:** without it, microbdh is worse than the counts of letter pairs.
-- **Few neurons are active:** after 1,000 steps, 26% to 44% of `X` and 12% to 19% of `Y` are active, depending on the layer.
-- **The memory is not precise:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.55 in layer 1 and 0.73 in layer 2. Thus the read step is nearer to a fading sum of the past than to an exact lookup.
+- **Few neurons are active:** after 1,000 steps, 26% to 42% of `X` and 12% to 19% of `Y` are active, depending on the layer.
+- **The memory is not precise:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.54 in layer 1 and 0.72 in layer 2. Thus the read step is nearer to a fading sum of the past than to an exact lookup.
 
 ## Checks
 

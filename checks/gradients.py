@@ -93,14 +93,15 @@ def check_gradients(num_steps):
         expected = F.cross_entropy(model(P, x)[0], y[0])
         expected.backward()
 
-        worst = abs(loss.data - expected.item())
+        diffs = [torch.tensor(abs(loss.data - expected.item()))]
         for name, rows in params.items():
             grad = torch.tensor([[float(p.grad) for p in row] for row in rows])
             wanted = pick(name, P[name].grad)
             assert wanted.abs().max() > 1e-6, f'{name} gets no gradient, so this check proves nothing'
-            worst = max(worst, (grad - wanted).abs().max().item())
+            diffs.append((grad - wanted).abs().max())
+        worst = torch.stack(diffs).max().item() # the max of torch keeps nan, the max of Python does not
         print(f"{num_steps:3d} steps, {doc:15s} loss {loss.data:.4f}, largest difference in loss and gradients {worst:.1e}")
-        assert worst < 1e-10
+        assert worst < 1e-10 # also fails for nan
 
 if __name__ == '__main__':
     check_by_hand()
