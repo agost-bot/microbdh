@@ -42,7 +42,7 @@ For each token, the token first activates some neurons (`Y`), and these neurons 
 | **Select** neurons | `Y = relu(Gy · A) * X` | y<sub>t,l</sub> = (G<sub>y</sub> σ<sub>t-1</sub> x<sub>t,l</sub>)<sub>+</sub> ⊙ x<sub>t,l</sub> |
 | **Send** signals | `X += relu(Gx · Y)` | x<sub>t,l+1</sub> = x<sub>t,l</sub> + (G<sub>x</sub> y<sub>t,l</sub>)<sub>+</sub> |
 
-After the last layer, `sigma = (sigma + new) * decay`. Thus a token reads only what earlier tokens wrote. The table omits `rmsnorm` and the `relu` that keeps `Gs` positive.
+`new` starts at zero for each token. After the last layer, `sigma = (sigma + new) * decay`. Thus a token reads only what earlier tokens wrote. The table omits `rmsnorm` and the `relu` that keeps `Gs` positive.
 
 The write step is Hebbian learning: a synapse gets stronger when the neurons at its two ends are active together.
 
@@ -100,7 +100,7 @@ Loss on 1,000 names that the models did not see in training (mean of 8 seeds, wi
 
 - **The memory is useful:** without it, microbdh is worse than the counts of letter pairs.
 - **Few neurons are active:** after 1,000 steps, 26% to 42% of `X` and 12% to 19% of `Y` are active, depending on the layer.
-- **The memory is not precise:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.54 in layer 1 and 0.72 in layer 2. Thus the read step is nearer to a fading sum of the past than to an exact lookup.
+- **The keys overlap:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.54 in layer 1 and 0.72 in layer 2. Attention can select one past token only if the keys are different, so a large overlap makes the read step less selective.
 
 ## Checks
 

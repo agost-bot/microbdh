@@ -27,6 +27,9 @@ from concurrent.futures import ProcessPoolExecutor
 import torch
 import torch.nn.functional as F
 
+if not __debug__:
+    raise SystemExit('the checks use assert: run them without -O and without PYTHONOPTIMIZE')
+
 N_NEURON, N_SYNAPSE, N_LAYER, DECAY = 64, 16, 2, 0.5 # the same values as in microbdh.py
 
 def rmsnorm(x):
