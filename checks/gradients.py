@@ -27,7 +27,7 @@ def load_microbdh():
     compare.check_input()
     os.chdir(ROOT)
     source = open('microbdh.py').read()
-    code, marker, _ = source.partition('# Let there be Adam')
+    code, marker, _ = source.partition('# The Adam optimizer')
     assert marker, 'the start of the training code has moved'
     ns = {'__name__': 'microbdh'}
     exec(compile(code, 'microbdh.py', 'exec'), ns)

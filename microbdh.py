@@ -1,18 +1,19 @@
 """
-The most atomic way to train and run inference for a BDH (Dragon Hatchling) in pure, dependency-free Python.
+Train a BDH (Dragon Hatchling) and generate text with it, in pure Python without dependencies.
 This file is the graph form of BDH: neurons, synapses, and local rules (Eq. 6 of https://arxiv.org/abs/2509.26507).
-Everything else is just efficiency.
 
 Everything that is not BDH comes from microgpt by @karpathy
 https://gist.github.com/karpathy/8627fe009c40f57531cb18360106ce95
 """
 
-import os       # os.path.exists
-import math     # math.log, math.exp
-import random   # random.seed, random.choices, random.gauss, random.shuffle
-random.seed(42) # Let there be order among chaos
+import os
+import math
+import random
 
-# Let there be a Dataset `docs`: list[str] of documents (e.g. a list of names)
+# Make the random numbers, and thus the results, the same in each run
+random.seed(42)
+
+# The dataset is a list of 32,033 first names, one for each line. Download it if it is missing, then load and shuffle the names.
 if not os.path.exists('input.txt'):
     import urllib.request
     names_url = 'https://raw.githubusercontent.com/karpathy/makemore/988aa59/names.txt'
@@ -21,21 +22,29 @@ docs = [line.strip() for line in open('input.txt') if line.strip()]
 random.shuffle(docs)
 print(f"num docs: {len(docs)}")
 
-# Let there be a Tokenizer to translate strings to sequences of integers ("tokens") and back
-uchars = sorted(set(''.join(docs))) # unique characters in the dataset become token ids 0..n-1
-BOS = len(uchars) # token id for a special Beginning of Sequence (BOS) token
-vocab_size = len(uchars) + 1 # total number of unique tokens, +1 is for BOS
+# The tokenizer gives each character an integer (its token id), so that the model can work with text
+# The unique characters in the dataset become token ids 0..n-1
+uchars = sorted(set(''.join(docs)))
+# Token id for the special Beginning of Sequence (BOS) token, which also marks the end of a name
+BOS = len(uchars)
+# Total number of unique tokens, +1 is for BOS
+vocab_size = len(uchars) + 1
 print(f"vocab size: {vocab_size}")
 
-# Let there be Autograd to recursively apply the chain rule through a computation graph
+# Autograd: a Value remembers how it was calculated, so that the chain rule can find the gradients
 class Value:
-    __slots__ = ('data', 'grad', '_children', '_local_grads') # Python optimization for memory usage
+    # Use less memory for each object
+    __slots__ = ('data', 'grad', '_children', '_local_grads')
 
     def __init__(self, data, children=(), local_grads=()):
-        self.data = data                # scalar value of this node calculated during forward pass
-        self.grad = 0                   # derivative of the loss w.r.t. this node, calculated in backward pass
-        self._children = children       # children of this node in the computation graph
-        self._local_grads = local_grads # local derivative of this node w.r.t. its children
+        # The number itself, calculated in the forward pass
+        self.data = data
+        # Derivative of the loss with respect to this value, calculated in the backward pass
+        self.grad = 0
+        # The values that this value was calculated from
+        self._children = children
+        # Derivative of this value with respect to each of its children
+        self._local_grads = local_grads
 
     def __add__(self, other):
         other = other if isinstance(other, Value) else Value(other)
@@ -58,6 +67,7 @@ class Value:
     def __rtruediv__(self, other): return other * self**-1
 
     def backward(self):
+        # Sort the values so that each value comes after its children
         topo = []
         visited = set()
         def build_topo(v):
@@ -67,60 +77,81 @@ class Value:
                     build_topo(child)
                 topo.append(v)
         build_topo(self)
+        # Apply the chain rule from the loss back to the parameters
         self.grad = 1
         for v in reversed(topo):
             for child, local_grad in zip(v._children, v._local_grads):
                 child.grad += local_grad * v.grad
 
-# Initialize the parameters, to store the knowledge of the model
-n_neuron = 64   # number of neurons
-n_synapse = 16  # number of outgoing synapses of each neuron (n_synapse = n_neuron gives the full graph)
-n_layer = 2     # number of layers, all layers use the same synapses and the same memory
-decay = 0.5     # how much of the memory stays after each token (0 = no memory, 1 = no forgetting)
-block_size = 16 # maximum number of tokens for each name (note: the longest name is 15 characters)
-# directly assume sparsity: each neuron gets a few random synapses
-synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)] # from neuron j to neuron i
+# Number of neurons
+n_neuron = 64
+# Number of outgoing synapses of each neuron (n_synapse = n_neuron gives the full graph)
+n_synapse = 16
+# Number of layers, all layers use the same synapses and the same memory
+n_layer = 2
+# How much of the memory stays after each token (0 = no memory, 1 = no forgetting)
+decay = 0.5
+# Maximum number of tokens for each name (the longest name has 15 characters)
+block_size = 16
+
+# Directly assume sparsity: each neuron gets a few random synapses, (j, i) goes from neuron j to neuron i
+synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)]
+
+# The parameters are what the model learns in training, they start with random values
 matrix = lambda nout, nin, std=0.08: [[Value(random.gauss(0, std)) for _ in range(nin)] for _ in range(nout)]
-# Gx and Gy start larger than the other weights, because with small values many neurons become silent in the first steps
 state_dict = {
-    'wte': [[Value(abs(random.gauss(0, 0.08))) for _ in range(n_neuron)] for _ in range(vocab_size)], # starts positive, because relu blocks learning for negative values
+    # For each token: which neurons does it activate? Starts positive, because relu blocks learning for negative values
+    'wte': [[Value(abs(random.gauss(0, 0.08))) for _ in range(n_neuron)] for _ in range(vocab_size)],
+    # For each token: which active neurons predict it?
     'lm_head': matrix(vocab_size, n_neuron),
-    'Gx': matrix(1, len(synapses), std=0.3), # for each synapse: does neuron j excite (> 0) or inhibit (< 0) neuron i?
-    'Gy': matrix(1, len(synapses), std=0.3), # for each synapse: the same question, but for signals that come from the memory
-    'Gs': [[Value(1.0) for _ in synapses]], # for each synapse: how strongly does it write to the memory?
+    # Gx and Gy start larger than the other weights, because with small values many neurons become silent in the first steps
+    # For each synapse: does neuron j excite (> 0) or inhibit (< 0) neuron i?
+    'Gx': matrix(1, len(synapses), std=0.3),
+    # For each synapse: the same question, but for signals that come from the memory
+    'Gy': matrix(1, len(synapses), std=0.3),
+    # For each synapse: how strongly does it write to the memory?
+    'Gs': [[Value(1.0) for _ in synapses]],
 }
-params = [p for mat in state_dict.values() for row in mat for p in row] # flatten params into a single list[Value]
+# Put all parameters into a single list
+params = [p for mat in state_dict.values() for row in mat for p in row]
 print(f"num params: {len(params)}")
 print(f"num neurons: {n_neuron}, num synapses: {len(synapses)} of {n_neuron**2} possible")
 
-# Define the model architecture: a function mapping a token and the memory to logits over what comes next
-# sigma is the memory: one value for each synapse. X and Y are the activity of the neurons, always >= 0 and mostly 0
+# Multiply the matrix w by the vector x
 def linear(x, w):
     return [sum(wi * xi for wi, xi in zip(wo, x)) for wo in w]
 
+# Change the logits into probabilities
 def softmax(logits):
     max_val = max(val.data for val in logits)
     exps = [(val - max_val).exp() for val in logits]
     total = sum(exps)
     return [e / total for e in exps]
 
+# Scale x so that the mean of its squares is 1, zeros stay zero
 def rmsnorm(x):
     ms = sum(xi * xi for xi in x) / len(x)
     scale = (ms + 1e-5) ** -0.5
     return [xi * scale for xi in x]
 
-def propagate(signal, weights): # active neurons send signals through their synapses, silent neurons do nothing
+# Active neurons send signals through their synapses, silent neurons do nothing
+def propagate(signal, weights):
     out = [Value(0)] * n_neuron
     for (j, i), w in zip(synapses, weights):
         if signal[j].data > 0:
             out[i] = out[i] + w * signal[j]
     return out
 
+# The model: calculate the logits for the next token from the current token and the memory
+# sigma is the memory: one value for each synapse. X and Y are the activity of the neurons, always >= 0 and mostly 0
 def bdh(token_id, sigma):
     Gx, Gy, Gs = [state_dict[name][0] for name in ('Gx', 'Gy', 'Gs')]
-    Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]]) # the token activates some neurons
-    X = [x.relu() for x in propagate(Y, Gx)] # they send signals to other neurons
-    new = [Value(0)] * len(synapses) # what this token adds to the memory
+    # The token activates some neurons
+    Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
+    # These neurons send signals to other neurons
+    X = [x.relu() for x in propagate(Y, Gx)]
+    # What this token adds to the memory
+    new = [Value(0)] * len(synapses)
 
     for _ in range(n_layer):
         # 1) Read: this is attention, past tokens with an X similar to this X give back their Y
@@ -134,26 +165,27 @@ def bdh(token_id, sigma):
         # 4) Send: the selected neurons activate more neurons
         X = [x + r.relu() for x, r in zip(X, propagate(Y, Gx))]
 
-    sigma = [(s + n) * decay for s, n in zip(sigma, new)] # only the next token sees the new memory, and old memories fade
+    # Only the next token sees the new memory, and old memories fade
+    sigma = [(s + n) * decay for s, n in zip(sigma, new)]
     logits = linear(rmsnorm(X), state_dict['lm_head'])
     return logits, sigma, Y
 
-# Let there be Adam, the blessed optimizer and its buffers
+# The Adam optimizer keeps two running averages for each parameter: of the gradient (m) and of its square (v)
 learning_rate, beta1, beta2, eps_adam = 0.01, 0.85, 0.99, 1e-8
-m = [0.0] * len(params) # first moment buffer
-v = [0.0] * len(params) # second moment buffer
+m = [0.0] * len(params)
+v = [0.0] * len(params)
 
-# Repeat in sequence
-num_steps = 1000 # number of training steps
+# Train on one name in each step
+num_steps = 1000
 for step in range(num_steps):
 
-    # Take single document, tokenize it, surround it with BOS special token on both sides
+    # Change the name into tokens, with BOS at the start and at the end
     doc = docs[step % len(docs)]
     tokens = [BOS] + [uchars.index(ch) for ch in doc] + [BOS]
     n = min(block_size, len(tokens) - 1)
 
-    # Forward the token sequence through the model, building up the computation graph all the way to the loss
-    sigma = [Value(0)] * len(synapses) # the memory is empty at the start of each document
+    # Forward pass: predict each next token, the memory is empty at the start of each name
+    sigma = [Value(0)] * len(synapses)
     losses, n_active = [], 0
     for pos_id in range(n):
         token_id, target_id = tokens[pos_id], tokens[pos_id + 1]
@@ -162,13 +194,14 @@ for step in range(num_steps):
         loss_t = -probs[target_id].log()
         losses.append(loss_t)
         n_active += sum(y.data > 0 for y in Y)
-    loss = (1 / n) * sum(losses) # final average loss over the document sequence. May yours be low.
+    # The loss is the average over all tokens of the name
+    loss = (1 / n) * sum(losses)
 
-    # Backward the loss, calculating the gradients with respect to all model parameters
+    # Backward pass: calculate the gradients of the loss with respect to all parameters
     loss.backward()
 
-    # Adam optimizer update: update the model parameters based on the corresponding gradients
-    lr_t = learning_rate * (1 - step / num_steps) # linear learning rate decay
+    # Update the parameters with Adam, the learning rate decreases linearly to zero
+    lr_t = learning_rate * (1 - step / num_steps)
     for i, p in enumerate(params):
         m[i] = beta1 * m[i] + (1 - beta1) * p.grad
         v[i] = beta2 * v[i] + (1 - beta2) * p.grad ** 2
@@ -179,9 +212,10 @@ for step in range(num_steps):
 
     print(f"step {step+1:4d} / {num_steps:4d} | loss {loss.data:.4f} | active neurons {n_active / n / n_neuron:4.0%}", end='\r')
 
-# Inference: may the model babble back to us
-temperature = 0.5 # in (0, 1], control the "creativity" of generated text, low to high
-print("\n--- inference (new, hallucinated names) ---")
+# Generate names: start with BOS, then use each predicted token as the next input until the model predicts BOS
+# A low temperature gives more probable names, a high temperature gives more varied names
+temperature = 0.5
+print("\n--- generated names ---")
 for sample_idx in range(20):
     sigma = [Value(0)] * len(synapses)
     token_id = BOS

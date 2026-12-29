@@ -17,7 +17,7 @@ The script downloads a list of names, trains on 1,000 of them in one to two minu
 num params: 6528
 num neurons: 64, num synapses: 1024 of 4096 possible
 step 1000 / 1000 | loss 2.3322 | active neurons  14%
---- inference (new, hallucinated names) ---
+--- generated names ---
 sample  1: shaylon
 sample  2: alana
 sample  3: kalan
