@@ -36,14 +36,14 @@ For each token, the token first activates some neurons (`Y`), and these neurons 
 
 | Step | Code | Eq. 6 |
 |---|---|---|
-| **Read** the memory | `A = propagate(X, sigma)` | $`\sigma_{t-1} \times x_{t,l}`$ |
+| **Read** the memory | `A = propagate(sigma, X)` | $`\sigma_{t-1} \times x_{t,l}`$ |
 | **Write** to the memory | `new[j, i] += X[j] * Y[i] * relu(Gs[j, i])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
-| **Select** neurons | `Y = rmsnorm(relu(propagate(rmsnorm(A), Gy)) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
-| **Send** signals | `X = X + relu(propagate(Y, Gx))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
+| **Select** neurons | `Y = rmsnorm(relu(propagate(Gy, rmsnorm(A))) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
+| **Send** signals | `X = X + relu(propagate(Gx, Y))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
 
 The symbols in the formulas, here and in the rest of this file:
 
-- $`\times`$ is matrix multiplication. In the code, `propagate(X, sigma)` calculates $`\sigma \times x`$ synapse by synapse.
+- $`\times`$ is matrix multiplication. In the code, `propagate(sigma, X)` calculates $`\sigma \times x`$ synapse by synapse.
 - $`\cdot`$ is the dot product of two vectors.
 - $`\odot`$ multiplies element by element.
 - $`(\ldots)_+`$ is `relu`: it replaces negative values with zero.

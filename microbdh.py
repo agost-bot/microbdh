@@ -97,7 +97,8 @@ decay = 0.5
 # Maximum number of tokens for each name (the longest name has 15 characters)
 block_size = 16
 
-# Directly assume sparsity: each neuron gets a few random synapses, (j, i) goes from neuron j to neuron i
+# The graph is sparse: each neuron connects to only a few others, chosen at random before training.
+# A synapse (j, i) goes from neuron j to neuron i.
 synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)]
 
 # Make a matrix of random values, positive and negative.
@@ -113,7 +114,7 @@ state_dict = {
     # Language model head, the last layer. For each token: which active neurons predict it?
     'lm_head': random_matrix(vocab_size, n_neuron),
 
-    # Gx determines for each synapse whether neuron j excites (> 0) or inhibits (< 0) neuron i
+    # Gx determines for each synapse whether neuron j excites (> 0) or inhibits (< 0) neuron i.
     # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
     'Gx': random_matrix(1, len(synapses), std=0.3),
     # Gy does the same as Gx, but for signals that come from the memory
@@ -127,7 +128,7 @@ print(f"num params: {len(params)}")
 print(f"num neurons: {n_neuron}, num synapses: {len(synapses)} of {n_neuron**2} possible")
 
 # Multiply the matrix w by the vector x
-def linear(x, w):
+def linear(w, x):
     return [sum(wi * xi for wi, xi in zip(wo, x)) for wo in w]
 
 # Change the logits into probabilities
@@ -144,7 +145,7 @@ def rmsnorm(x):
     return [xi * scale for xi in x]
 
 # Active neurons send signals through their synapses, silent neurons do nothing
-def propagate(signal, weights):
+def propagate(weights, signal):
     out = [Value(0)] * n_neuron
     for (j, i), w in zip(synapses, weights):
         if signal[j].data > 0:
@@ -158,25 +159,25 @@ def bdh(token_id, sigma):
     # The token activates some neurons
     Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
     # These neurons send signals to other neurons
-    X = [x.relu() for x in propagate(Y, Gx)]
+    X = [x.relu() for x in propagate(Gx, Y)]
     # What this token adds to the memory
     new = [Value(0)] * len(synapses)
 
     for _ in range(n_layer):
         # 1) Read: this is attention, past tokens with an X similar to this X give back their Y
-        A = propagate(X, sigma)
+        A = propagate(sigma, X)
         # 2) Write: Hebbian learning, the synapse from j to i gets stronger if X[j] and Y[i] are active together
         for s, (j, i) in enumerate(synapses):
             if X[j].data > 0 and Y[i].data > 0:
                 new[s] = new[s] + X[j] * Y[i] * Gs[s].relu()
         # 3) Select: the memory proposes neurons, but only neurons that are active in X can fire
-        Y = rmsnorm([a.relu() * x for a, x in zip(propagate(rmsnorm(A), Gy), X)])
+        Y = rmsnorm([a.relu() * x for a, x in zip(propagate(Gy, rmsnorm(A)), X)])
         # 4) Send: the selected neurons activate more neurons
-        X = [x + r.relu() for x, r in zip(X, propagate(Y, Gx))]
+        X = [x + r.relu() for x, r in zip(X, propagate(Gx, Y))]
 
     # Only the next token sees the new memory, and old memories fade
     sigma = [(s + n) * decay for s, n in zip(sigma, new)]
-    logits = linear(rmsnorm(X), state_dict['lm_head'])
+    logits = linear(state_dict['lm_head'], rmsnorm(X))
     return logits, sigma, Y
 
 # The Adam optimizer keeps two running averages for each parameter: of the gradient (m) and of its square (v)
