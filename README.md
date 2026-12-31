@@ -25,7 +25,7 @@ sample  4: miora
 
 ## How it works
 
-BDH is a graph. The nodes are neurons, and the edges are synapses. Each synapse goes from one neuron `j` to one neuron `i`, and it has:
+BDH is a graph. The nodes are neurons, and the edges are synapses. Each synapse goes from one neuron `i` to one neuron `j`, and it has:
 
 - **Three weights, `Gx`, `Gy`, and `Gs`.** Training changes them. They stay the same from name to name.
 - **One memory value, `sigma`.** The model changes it while it reads. It starts at zero for each name.
@@ -36,9 +36,9 @@ For each token, the token first activates some neurons (`Y`), and these neurons 
 
 | Step | Code | Eq. 6 |
 |---|---|---|
-| **Read** the memory | `A = propagate(sigma, X)` | $`\sigma_{t-1} \times x_{t,l}`$ |
-| **Write** to the memory | `new[j, i] += X[j] * Y[i] * relu(Gs[j, i])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
-| **Select** neurons | `Y = rmsnorm(relu(propagate(Gy, rmsnorm(A))) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
+| **Read** the memory | `A = rmsnorm(propagate(sigma, X))` | $`\sigma_{t-1} \times x_{t,l}`$ |
+| **Write** to the memory | `sigma_change[i, j] += X[i] * Y[j] * relu(Gs[i, j])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
+| **Select** neurons | `Y = rmsnorm(relu(propagate(Gy, A)) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
 | **Send** signals | `X = X + relu(propagate(Gx, Y))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
 
 The symbols in the formulas, here and in the rest of this file:
@@ -51,7 +51,7 @@ The symbols in the formulas, here and in the rest of this file:
 
 Two operations are in the code but not in Eq. 6. `rmsnorm` keeps the activity at a constant scale. The `relu` on `Gs` makes sure that a write never makes the memory negative.
 
-`new` starts at zero for each token. After the last layer, `sigma = (sigma + new) * decay`. Thus a token reads only what earlier tokens wrote.
+`sigma_change` starts at zero for each token. After the last layer, `sigma = (sigma + sigma_change) * decay`. Thus a token reads only what earlier tokens wrote.
 
 The write step is Hebbian learning: a synapse gets stronger when the neurons at its two ends are active together.
 

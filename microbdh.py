@@ -98,8 +98,8 @@ decay = 0.5
 block_size = 16
 
 # The graph is sparse: each neuron connects to only a few others, chosen at random before training.
-# A synapse (j, i) goes from neuron j to neuron i.
-synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)]
+# A synapse (i, j) goes from neuron i to neuron j.
+synapses = [(i, j) for i in range(n_neuron) for j in random.sample(range(n_neuron), n_synapse)]
 
 # These are the parameters that the model learns in training.
 state_dict = {
@@ -115,7 +115,7 @@ state_dict = {
     # Gx, Gy and Gs are lists with one weight for each synapse:
     # the first weight belongs to the first synapse in the list `synapses`, the second weight to the second synapse, and so on.
     # In the paper, they are n x n matrices, with 0 where there is no synapse.
-    # Gx determines for each synapse whether neuron j excites (> 0) or inhibits (< 0) neuron i.
+    # Gx determines for each synapse whether neuron i excites (> 0) or inhibits (< 0) neuron j.
     # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
     'Gx': [Value(random.gauss(0, 0.3)) for _ in synapses],
     # Gy does the same as Gx, but for signals that come from the memory
@@ -151,38 +151,46 @@ def rmsnorm(x):
 # Active neurons send signals through their synapses, silent neurons do nothing
 def propagate(weights, signal):
     out = [Value(0)] * n_neuron
-    for (j, i), w in zip(synapses, weights):
-        if signal[j].data > 0:
-            out[i] = out[i] + w * signal[j]
+    for (i, j), w in zip(synapses, weights):
+        if signal[i].data > 0:
+            out[j] = out[j] + w * signal[i]
     return out
 
-# The model: calculate the logits for the next token from the current token and the memory
-# sigma is the memory: one value for each synapse. X and Y are the activity of the neurons, always >= 0 and mostly 0
+# The model: calculate the logits for the next token from the current token and the memory.
+# sigma is the memory: one value for each synapse.
 def bdh(token_id, sigma):
     Gx = state_dict['Gx']
     Gy = state_dict['Gy']
     Gs = state_dict['Gs']
-    # The token activates some neurons
+
+    # X and Y are the activities of the neurons (always >= 0 and mostly 0).
+    # The signal travels as follows: token → Y → X, then in each layer X → sigma → Y → X, and at the end X → logits.
+
+    # The token activates some neurons.
     Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
     # These neurons send signals to other neurons
     X = [x.relu() for x in propagate(Gx, Y)]
+
     # What this token adds to the memory
-    new = [Value(0)] * len(synapses)
+    sigma_change = [Value(0)] * len(synapses)
 
     for _ in range(n_layer):
-        # 1) Read: this is attention, past tokens with an X similar to this X give back their Y
-        A = propagate(sigma, X)
-        # 2) Write: Hebbian learning, the synapse from j to i gets stronger if X[j] and Y[i] are active together
-        for s, (j, i) in enumerate(synapses):
-            if X[j].data > 0 and Y[i].data > 0:
-                new[s] = new[s] + X[j] * Y[i] * Gs[s].relu()
-        # 3) Select: the memory proposes neurons, but only neurons that are active in X can fire
-        Y = rmsnorm([a.relu() * x for a, x in zip(propagate(Gy, rmsnorm(A)), X)])
+        # 1) Read sigma: past tokens with an X similar to this X give back their Y (this is attention)
+        A = rmsnorm(propagate(sigma, X))
+        # 2) Write sigma: the synapse from i to j gets stronger if X[i] and Y[j] are
+        # active together (Hebbian learning)
+        for s, (i, j) in enumerate(synapses):
+            if X[i].data > 0 and Y[j].data > 0:
+                sigma_change[s] = sigma_change[s] + X[i] * Y[j] * Gs[s].relu()
+        # 3) Select: the attention proposes neurons, but only neurons that are active in X can fire
+        proposed = [p.relu() for p in propagate(Gy, A)]
+        Y = rmsnorm([p * x for p, x in zip(proposed, X)])
         # 4) Send: the selected neurons activate more neurons
-        X = [x + r.relu() for x, r in zip(X, propagate(Gx, Y))]
+        X_change = [x.relu() for x in propagate(Gx, Y)]
+        X = [x + change for x, change in zip(X, X_change)]
 
     # Only the next token sees the new memory, and old memories fade
-    sigma = [(s + n) * decay for s, n in zip(sigma, new)]
+    sigma = [(s + n) * decay for s, n in zip(sigma, sigma_change)]
     logits = linear(state_dict['lm_head'], rmsnorm(X))
     return logits, sigma, Y
 
