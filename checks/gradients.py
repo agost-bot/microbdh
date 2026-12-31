@@ -37,7 +37,7 @@ def check_by_hand():
     """Two neurons, all weights 1, no normalization. The results on the right are from a calculation by hand."""
     ns = load_microbdh()
     V = ns['Value']
-    ones = lambda: [[V(1.0), V(1.0)]]
+    ones = lambda: [V(1.0), V(1.0)]
     ns.update(n_neuron=2, synapses=[(1, 0), (0, 1)], rmsnorm=lambda x: x) # synapses: 1 -> 0 and 0 -> 1
     ns['state_dict'].update(Gx=ones(), Gy=ones(), Gs=ones(), wte=[[V(1.0), V(0.0)], [V(1.0), V(1.0)]],
                             lm_head=[[V(1.0), V(0.0)], [V(0.0), V(1.0)]])
@@ -57,7 +57,9 @@ def check_gradients(num_steps):
     torch.manual_seed(0)
     torch.set_default_dtype(torch.float64)
     ns = load_microbdh()
-    synapses, params = ns['synapses'], ns['state_dict']
+    synapses = ns['synapses']
+    # Give the lists Gx, Gy, and Gs the shape of a matrix with one row, so that the code below is the same for all parameters
+    params = {name: w if name in ('wte', 'lm_head') else [w] for name, w in ns['state_dict'].items()}
     source, target = map(list, zip(*synapses))
 
     # Copy the parameters of microbdh.py into matrices

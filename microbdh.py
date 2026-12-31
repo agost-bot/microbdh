@@ -4,7 +4,7 @@ Includes training on a toy dataset and text generation.
 This file is the graph form of BDH: neurons, synapses, and local rules (Eq. 6 of https://arxiv.org/abs/2509.26507).
 Implemented in pure Python without dependencies.
 
-Everything that is not BDH comes from microgpt by @karpathy
+Based on microgpt by @karpathy
 https://gist.github.com/karpathy/8627fe009c40f57531cb18360106ce95
 """
 
@@ -102,9 +102,9 @@ block_size = 16
 synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)]
 
 # Make a matrix of random values, positive and negative.
-# The default std of 0.08 comes from microgpt.
-def random_matrix(nout, nin, std=0.08):
-    return [[Value(random.gauss(0, std)) for _ in range(nin)] for _ in range(nout)]
+# The standard deviation (std) of 0.08 comes from microgpt.
+def random_matrix(nout, nin):
+    return [[Value(random.gauss(0, 0.08)) for _ in range(nin)] for _ in range(nout)]
 
 # These are the parameters that the model learns in training
 state_dict = {
@@ -114,16 +114,19 @@ state_dict = {
     # Language model head, the last layer. For each token: which active neurons predict it?
     'lm_head': random_matrix(vocab_size, n_neuron),
 
+    # In the paper, Gx, Gy and Gs are n x n matrices, with 0 where there is no synapse.
+    # Here they are lists with one weight for each synapse.
     # Gx determines for each synapse whether neuron j excites (> 0) or inhibits (< 0) neuron i.
     # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
-    'Gx': random_matrix(1, len(synapses), std=0.3),
+    'Gx': [Value(random.gauss(0, 0.3)) for _ in synapses],
     # Gy does the same as Gx, but for signals that come from the memory
-    'Gy': random_matrix(1, len(synapses), std=0.3),
+    'Gy': [Value(random.gauss(0, 0.3)) for _ in synapses],
     # Gs determines for each synapse how strongly it writes to the memory
-    'Gs': [[Value(1.0) for _ in synapses]],
+    'Gs': [Value(1.0) for _ in synapses],
 }
 # Put all parameters into a single list
-params = [p for mat in state_dict.values() for row in mat for p in row]
+params = [p for name in ('wte', 'lm_head') for row in state_dict[name] for p in row]
+params += [p for name in ('Gx', 'Gy', 'Gs') for p in state_dict[name]]
 print(f"num params: {len(params)}")
 print(f"num neurons: {n_neuron}, num synapses: {len(synapses)} of {n_neuron**2} possible")
 
@@ -131,9 +134,11 @@ print(f"num neurons: {n_neuron}, num synapses: {len(synapses)} of {n_neuron**2} 
 def linear(w, x):
     return [sum(wi * xi for wi, xi in zip(wo, x)) for wo in w]
 
-# Change the logits into probabilities
+# Change the raw scores from the model (logits) into probabilities
 def softmax(logits):
     max_val = max(val.data for val in logits)
+    # Subtract the largest score so that exp cannot overflow.
+    # This does not change the probabilities
     exps = [(val - max_val).exp() for val in logits]
     total = sum(exps)
     return [e / total for e in exps]
@@ -155,7 +160,9 @@ def propagate(weights, signal):
 # The model: calculate the logits for the next token from the current token and the memory
 # sigma is the memory: one value for each synapse. X and Y are the activity of the neurons, always >= 0 and mostly 0
 def bdh(token_id, sigma):
-    Gx, Gy, Gs = [state_dict[name][0] for name in ('Gx', 'Gy', 'Gs')]
+    Gx = state_dict['Gx']
+    Gy = state_dict['Gy']
+    Gs = state_dict['Gs']
     # The token activates some neurons
     Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
     # These neurons send signals to other neurons
