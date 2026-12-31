@@ -101,21 +101,20 @@ block_size = 16
 # A synapse (j, i) goes from neuron j to neuron i.
 synapses = [(j, i) for j in range(n_neuron) for i in random.sample(range(n_neuron), n_synapse)]
 
-# Make a matrix of random values, positive and negative.
-# The standard deviation (std) of 0.08 comes from microgpt.
-def random_matrix(nout, nin):
-    return [[Value(random.gauss(0, 0.08)) for _ in range(nin)] for _ in range(nout)]
-
-# These are the parameters that the model learns in training
+# These are the parameters that the model learns in training.
 state_dict = {
-    # Word token embedding, the first layer. For each token: which neurons does it activate?
-    # Starts positive, because relu blocks learning for negative values
-    'wte': [[Value(abs(w.data)) for w in row] for row in random_matrix(vocab_size, n_neuron)],
-    # Language model head, the last layer. For each token: which active neurons predict it?
-    'lm_head': random_matrix(vocab_size, n_neuron),
+    # Word token embedding, the first layer with shape [vocab_size, n_neuron].
+    # It maps tokens to neuron activations.
+    # Starts positive, because relu blocks learning for negative values.
+    # The standard deviation of 0.08 comes from microgpt
+    'wte': [[Value(abs(random.gauss(0, 0.08))) for _ in range(n_neuron)] for _ in range(vocab_size)],
+    # Language model head, the last layer with shape [vocab_size, n_neuron].
+    # It maps neuron activations to tokens.
+    'lm_head': [[Value(random.gauss(0, 0.08)) for _ in range(n_neuron)] for _ in range(vocab_size)],
 
-    # In the paper, Gx, Gy and Gs are n x n matrices, with 0 where there is no synapse.
-    # Here they are lists with one weight for each synapse.
+    # Gx, Gy and Gs are lists with one weight for each synapse:
+    # the first weight belongs to the first synapse in the list `synapses`, the second weight to the second synapse, and so on.
+    # In the paper, they are n x n matrices, with 0 where there is no synapse.
     # Gx determines for each synapse whether neuron j excites (> 0) or inhibits (< 0) neuron i.
     # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
     'Gx': [Value(random.gauss(0, 0.3)) for _ in synapses],
