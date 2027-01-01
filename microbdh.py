@@ -21,13 +21,13 @@ if not os.path.exists('input.txt'):
     import urllib.request
     names_url = 'https://raw.githubusercontent.com/karpathy/makemore/988aa59/names.txt'
     urllib.request.urlretrieve(names_url, 'input.txt')
-docs = [line.strip() for line in open('input.txt') if line.strip()]
-random.shuffle(docs)
-print(f"num docs: {len(docs)}")
+names = [line.strip() for line in open('input.txt') if line.strip()]
+random.shuffle(names)
+print(f"num names: {len(names)}")
 
 # The tokenizer gives each character an integer (its token id), so that the model can work with text.
 # The unique characters in the dataset become token ids 0..n-1.
-uchars = sorted(set(''.join(docs)))
+uchars = sorted(set(''.join(names)))
 # Token id for the special Beginning of Sequence (BOS) token, which also marks the end of a name
 BOS = len(uchars)
 # Total number of unique tokens, +1 is for BOS
@@ -57,10 +57,18 @@ class Value:
         other = other if isinstance(other, Value) else Value(other)
         return Value(self.data * other.data, (self, other), (other.data, self.data))
 
-    def __pow__(self, other): return Value(self.data**other, (self,), (other * self.data**(other-1),))
-    def log(self): return Value(math.log(self.data), (self,), (1/self.data,))
-    def exp(self): return Value(math.exp(self.data), (self,), (math.exp(self.data),))
-    def relu(self): return Value(max(0, self.data), (self,), (float(self.data > 0),))
+    def __pow__(self, other):
+        return Value(self.data**other, (self,), (other * self.data**(other-1),))
+
+    def log(self):
+        return Value(math.log(self.data), (self,), (1/self.data,))
+
+    def exp(self):
+        return Value(math.exp(self.data), (self,), (math.exp(self.data),))
+
+    def relu(self):
+        return Value(max(0, self.data), (self,), (float(self.data > 0),))
+
     def __neg__(self): return self * -1
     def __radd__(self, other): return self + other
     def __sub__(self, other): return self + (-other)
@@ -142,7 +150,8 @@ def softmax(logits):
     total = sum(exps)
     return [e / total for e in exps]
 
-# Scale x so that the mean of its squares is 1, zeros stay zero
+# Scale x so that the mean of its squares is 1, zeros stay zero.
+# Normalization keeps the neuron activity at a constant scale, which helps training
 def rmsnorm(x):
     ms = sum(xi * xi for xi in x) / len(x)
     scale = (ms + 1e-5) ** -0.5
@@ -157,14 +166,17 @@ def propagate(weights, signal):
     return out
 
 # The model: calculate the logits for the next token from the current token and the memory.
-# sigma is the memory: one value for each synapse.
+# X and Y are the activities of the neurons (always >= 0 and mostly 0).
+# Sigma is the memory: one value for each synapse.
+# The path of the signal:
+# - Input: token → Y → X
+# - Each layer: X → sigma → Y → X
+# - Output: X → logits
 def bdh(token_id, sigma):
+    # Synapse weights
     Gx = state_dict['Gx']
     Gy = state_dict['Gy']
     Gs = state_dict['Gs']
-
-    # X and Y are the activities of the neurons (always >= 0 and mostly 0).
-    # The signal travels as follows: token → Y → X, then in each layer X → sigma → Y → X, and at the end X → logits.
 
     # The token activates some neurons.
     Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
@@ -175,10 +187,11 @@ def bdh(token_id, sigma):
     sigma_change = [Value(0)] * len(synapses)
 
     for _ in range(n_layer):
-        # 1) Read sigma: past tokens with an X similar to this X give back their Y (this is attention)
+        # 1) Read sigma (this is attention): A is a weighted sum of the Ys of the past tokens.
+        # The weight of each past Y is the similarity (dot product) between its X and the current X
         A = rmsnorm(propagate(sigma, X))
-        # 2) Write sigma: the synapse from i to j gets stronger if X[i] and Y[j] are
-        # active together (Hebbian learning)
+        # 2) Prepare the write to sigma (only the next token sees it): the synapse from i to j
+        # gets stronger if X[i] and Y[j] are active together (Hebbian learning)
         for s, (i, j) in enumerate(synapses):
             if X[i].data > 0 and Y[j].data > 0:
                 sigma_change[s] = sigma_change[s] + X[i] * Y[j] * Gs[s].relu()
@@ -187,6 +200,8 @@ def bdh(token_id, sigma):
         Y = rmsnorm([p * x for p, x in zip(proposed, X)])
         # 4) Send: the selected neurons activate more neurons
         X_change = [x.relu() for x in propagate(Gx, Y)]
+        # X has no normalization, as in Eq. 8 of the paper. 
+        # Its scale has an effect only on the write to sigma
         X = [x + change for x, change in zip(X, X_change)]
 
     # Only the next token sees the new memory, and old memories fade
@@ -194,9 +209,17 @@ def bdh(token_id, sigma):
     logits = linear(state_dict['lm_head'], rmsnorm(X))
     return logits, sigma, Y
 
-# The Adam optimizer keeps two running averages for each parameter: of the gradient (m) and of its square (v)
-learning_rate, beta1, beta2, eps_adam = 0.01, 0.85, 0.99, 1e-8
+# Adam optimizer params
+learning_rate = 0.01
+# How much of the old average of the gradient (m) stays in each step
+beta1 = 0.85
+# How much of the old average of the squared gradient (v) stays in each step
+beta2 = 0.99
+# A small number that prevents a division by zero when v is zero
+eps_adam = 1e-8
+# Running average of the gradient
 m = [0.0] * len(params)
+# Running average of the square of the gradient
 v = [0.0] * len(params)
 
 # Train on one name in each step
@@ -204,8 +227,8 @@ num_steps = 1000
 for step in range(num_steps):
 
     # Change the name into tokens, with BOS at the start and at the end
-    doc = docs[step % len(docs)]
-    tokens = [BOS] + [uchars.index(ch) for ch in doc] + [BOS]
+    name = names[step % len(names)]
+    tokens = [BOS] + [uchars.index(ch) for ch in name] + [BOS]
     n = min(block_size, len(tokens) - 1)
 
     # Forward pass: predict each next token, the memory is empty at the start of each name

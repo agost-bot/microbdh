@@ -27,7 +27,7 @@ def load_microbdh():
     compare.check_input()
     os.chdir(ROOT)
     source = open('microbdh.py').read()
-    code, marker, _ = source.partition('# The Adam optimizer')
+    code, marker, _ = source.partition('# Adam optimizer params')
     assert marker, 'the start of the training code has moved'
     ns = {'__name__': 'microbdh'}
     exec(compile(code, 'microbdh.py', 'exec'), ns)
@@ -73,16 +73,16 @@ def check_gradients(num_steps):
     # Train the matrices, then copy the results back
     options = {'n_layer': ns['n_layer'], 'decay': ns['decay']}
     model = lambda P, x: compare.bdh(P, x, **options)
-    docs, chars = ns['docs'], ns['uchars']
-    compare.train(model, P, docs, chars, num_steps)
+    names, chars = ns['names'], ns['uchars']
+    compare.train(model, P, names, chars, num_steps)
     pick = lambda name, M: M if name in ('wte', 'lm_head') else M[target, source][None]
     for name, rows in params.items():
         for row, new_row in zip(rows, pick(name, P[name]).tolist()):
             for p, new in zip(row, new_row): p.data = new
 
-    longest = max(docs, key=len)
-    for doc in ('emma', longest): # the longest name also tests the recursion limit of Python
-        tokens = [ns['BOS']] + [chars.index(c) for c in doc] + [ns['BOS']]
+    longest = max(names, key=len)
+    for first_name in ('emma', longest): # the longest name also tests the recursion limit of Python
+        tokens = [ns['BOS']] + [chars.index(c) for c in first_name] + [ns['BOS']]
         sigma, losses = [ns['Value'](0)] * len(synapses), []
         for token_id, target_id in zip(tokens, tokens[1:]):
             logits, sigma, _ = ns['bdh'](token_id, sigma)
@@ -92,7 +92,7 @@ def check_gradients(num_steps):
         loss.backward()
 
         for M in P.values(): M.grad = None
-        x, y = compare.batch([doc], chars)
+        x, y = compare.batch([first_name], chars)
         expected = F.cross_entropy(model(P, x)[0], y[0])
         expected.backward()
 
@@ -103,7 +103,7 @@ def check_gradients(num_steps):
             assert wanted.abs().max() > 1e-6, f'{name} gets no gradient, so this check proves nothing'
             diffs.append((grad - wanted).abs().max())
         worst = torch.stack(diffs).max().item() # the max of torch keeps nan, the max of Python does not
-        print(f"{num_steps:3d} steps, {doc:15s} loss {loss.data:.4f}, largest difference in loss and gradients {worst:.1e}")
+        print(f"{num_steps:3d} steps, {first_name:15s} loss {loss.data:.4f}, largest difference in loss and gradients {worst:.1e}")
         assert worst < 1e-10 # also fails for nan
 
 if __name__ == '__main__':
