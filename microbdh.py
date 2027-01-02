@@ -1,7 +1,8 @@
 """
 Self-contained implementation of a BDH (Dragon Hatchling) model.
 Includes training on a toy dataset and text generation.
-This file is the graph form of BDH: neurons, synapses, and local rules (Eq. 6 of https://arxiv.org/abs/2509.26507).
+This file is the graph form of BDH: neurons, synapses, and local rules
+(Eq. 6 of https://arxiv.org/abs/2509.26507).
 Implemented in pure Python without dependencies.
 
 Based on microgpt by @karpathy
@@ -121,7 +122,8 @@ state_dict = {
     'lm_head': [[Value(random.gauss(0, 0.08)) for _ in range(n_neuron)] for _ in range(vocab_size)],
 
     # Gx, Gy and Gs are lists with one weight for each synapse:
-    # the first weight belongs to the first synapse in the list `synapses`, the second weight to the second synapse, and so on.
+    # the first weight belongs to the first synapse in the list `synapses`,
+    # the second weight to the second synapse, and so on.
     # In the paper, they are n x n matrices, with 0 where there is no synapse.
     # Gx determines for each synapse whether neuron i excites (> 0) or inhibits (< 0) neuron j.
     # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
@@ -189,27 +191,27 @@ def bdh(token_id, sigma):
     X = [x.relu() for x in propagate(Gx, Y)]
 
     for _ in range(n_layer):
-        # 1) Hebbian learning: X, Y → sigma_change.
-        # The synapse from i to j gets stronger if X[i] and Y[j] are active together.
+        # 1) Memory update: X, Y → sigma_change.
+        # The synapse from i to j gets stronger if X[i] and Y[j] are active together (Hebbian learning).
         # Only the next token sees this write
         for s, (i, j) in enumerate(synapses):
             if X[i].data > 0 and Y[j].data > 0:
                 sigma_change[s] = sigma_change[s] + X[i] * Y[j] * Gs[s].relu()
 
         # 2) Attention: X, sigma → A.
+        # Recall from memory the Ys of past tokens that are relevant to the current token.
+        # Relevant means that the past X is similar to the current X
         A = rmsnorm(propagate(sigma, X))
         # 3) Select: A, X → Y.
         # The attention proposes neurons, but only neurons that are active in X can fire
         proposed = [p.relu() for p in propagate(Gy, A)]
         Y = rmsnorm([p * x for p, x in zip(proposed, X)])
         # 4) Activate: Y → X.
-        # The active neurons in Y activate more neurons in X.
-        # X has no normalization, as in Eq. 8 of the paper.
-        # Thus a token with a large X writes more to sigma than a token with a small X
+        # The active neurons in Y activate more neurons in X
         X_change = [x.relu() for x in propagate(Gx, Y)]
         X = [x + change for x, change in zip(X, X_change)]
 
-    # Only the next token sees the new memory, and old memories fade
+    # Update sigma for the next token and apply decay
     sigma = [(s + n) * decay for s, n in zip(sigma, sigma_change)]
 
     # Calculate a score for each possible next token
@@ -267,7 +269,9 @@ for step in range(num_steps):
         p.data -= lr_t * m_hat / (v_hat ** 0.5 + eps_adam)
         p.grad = 0
 
-    print(f"step {step+1:4d} / {num_steps:4d} | loss {loss.data:.4f} | active neurons {n_active / n / n_neuron:4.0%}", end='\r')
+    active = n_active / n / n_neuron
+    print(f"step {step+1:4d} / {num_steps:4d} | loss {loss.data:.4f} | "
+          f"active neurons {active:4.0%}", end='\r')
 
 # Generate names: start with BOS, then use each predicted token as the next input until the model predicts BOS
 # A low temperature gives more probable names, a high temperature gives more varied names
