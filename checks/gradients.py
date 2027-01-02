@@ -38,18 +38,24 @@ def check_by_hand():
     ns = load_microbdh()
     V = ns['Value']
     ones = lambda: [V(1.0), V(1.0)]
-    ns.update(n_neuron=2, synapses=[(1, 0), (0, 1)], rmsnorm=lambda x: x) # synapses: 1 -> 0 and 0 -> 1
+    ns.update(n_neuron=2, synapses=[(1, 0), (0, 1)], decay=[0.5, 0.25], rmsnorm=lambda x: x) # synapses: 1 -> 0 and 0 -> 1
     ns['state_dict'].update(Gx=ones(), Gy=ones(), Gs=ones(), wte=[[V(1.0), V(0.0)], [V(1.0), V(1.0)]],
                             lm_head=[[V(1.0), V(0.0)], [V(0.0), V(1.0)]])
-    data = lambda values: [v.data for v in values]
-    empty = [V(0), V(0)]
-    # Token 0 makes Y = (1, 0), so X = (0, 1). The synapse from X (1) to Y (0) remembers this, the other one does not.
+    data = lambda values: [data(v) if isinstance(v, list) else v.data for v in values]
+    empty = [[V(0), V(0)], [V(0), V(0)]]
+    # Token 0 makes Y = (1, 0), so X = (0, 1). In layer 1, the synapse from X (1) to Y (0) remembers this.
+    # There is nothing to read, so Y becomes zero, and layer 2 writes nothing.
     logits, sigma, Y = ns['bdh'](0, empty)
-    assert (data(logits), data(sigma), data(Y)) == ([0, 1], [0.5, 0], [0, 0])
-    # Token 1 makes Y = (1, 1), so X = (1, 1). Neuron 1 reads the memory into neuron 0, which excites neuron 1.
+    assert (data(logits), data(sigma), data(Y)) == ([0, 1], [[0.5, 0], [0, 0]], [0, 0])
+    # Token 1 makes Y = (1, 1), so X = (1, 1). Layer 1 reads its memory into neuron 0, which excites neuron 1.
+    # Thus Y = (0, 0.5) and X = (1.5, 1). Layer 2 writes this, but its own memory is still empty.
     logits, sigma, Y = ns['bdh'](1, sigma)
-    assert (data(logits), data(sigma), data(Y)) == ([2, 1], [0.75, 0.875], [0, 0.5])
-    assert data(empty) == [0, 0] # the function does not change the memory that it gets
+    assert (data(logits), data(sigma), data(Y)) == ([1.5, 1], [[0.75, 0.5], [0, 0.1875]], [0, 0])
+    # Token 1 again: after layer 1, Y = (0.5, 0.75) and X = (1.75, 1.5). Now layer 2 also reads something.
+    logits, sigma, Y = ns['bdh'](1, sigma)
+    assert (data(logits), data(sigma), data(Y)) == \
+        ([1.75, 2.07421875], [[0.875, 0.75], [0.1875, 0.375]], [0.57421875, 0])
+    assert data(empty) == [[0, 0], [0, 0]] # the function does not change the memory that it gets
     print('hand calculation: ok')
 
 def check_gradients(num_steps):
@@ -83,7 +89,7 @@ def check_gradients(num_steps):
     longest = max(names, key=len)
     for first_name in ('emma', longest): # the longest name also tests the recursion limit of Python
         tokens = [ns['BOS']] + [chars.index(c) for c in first_name] + [ns['BOS']]
-        sigma, losses = [ns['Value'](0)] * len(synapses), []
+        sigma, losses = [[ns['Value'](0)] * len(synapses) for _ in range(ns['n_layer'])], []
         for token_id, target_id in zip(tokens, tokens[1:]):
             logits, sigma, _ = ns['bdh'](token_id, sigma)
             losses.append(-ns['softmax'](logits)[target_id].log())

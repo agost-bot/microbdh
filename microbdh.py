@@ -99,10 +99,14 @@ class Value:
 n_neuron = 64
 # Number of outgoing synapses of each neuron (n_synapse = n_neuron gives the full graph)
 n_synapse = 16
-# Number of layers, all layers use the same synapses and the same memory
+# Number of layers, all layers use the same synapses, but each layer has its own memory
 n_layer = 2
-# How much of the memory stays after each token (0 = no memory, 1 = no forgetting)
-decay = 0.5
+# How much of the memory stays after each token, for each layer (0 = no memory, 1 = no forgetting).
+# Layer 1 forgets fast, so it sees mainly the last few tokens.
+# Layer 2 forgets slowly, so it can also find tokens from much earlier.
+# BDH-GPU does not set this for each layer by hand. It uses RoPE, which rotates some neurons fast and
+# others slowly as the position changes, and the model learns which neurons to activate in each layer
+decay = [0.3, 0.97]
 # Maximum number of tokens for each name (the longest name has 15 characters)
 block_size = 16
 
@@ -125,8 +129,9 @@ state_dict = {
     # the first weight belongs to the first synapse in the list `synapses`,
     # the second weight to the second synapse, and so on.
     # In the paper, they are n x n matrices, with 0 where there is no synapse.
-    # Gx determines for each synapse whether neuron i excites (> 0) or inhibits (< 0) neuron j.
     # Gx and Gy start with std 0.3, because with 0.08 many neurons become silent in the first training steps
+
+    # Gx determines for each synapse whether neuron i excites (> 0) or inhibits (< 0) neuron j
     'Gx': [Value(random.gauss(0, 0.3)) for _ in synapses],
     # Gy does the same as Gx, but for signals that come from the memory
     'Gy': [Value(random.gauss(0, 0.3)) for _ in synapses],
@@ -169,55 +174,56 @@ def propagate(weights, signal):
 
 # The model: calculate the logits for the next token from the current token and the memory.
 # X and Y are the activities of the neurons (always >= 0 and mostly 0).
-# Sigma is the memory: one value for each synapse.
+# Sigma is the memory: for each layer, one value for each synapse.
 # The path of the signal:
 # - Input: token → Y → X
-# - Each layer: X → sigma → Y → X
+# - Each layer: X → sigma_l → Y → X
 # - Output: X → logits
 # With 2 layers:
-#   token → Y → X → sigma → Y → X → sigma → Y → X → logits
+#   token → Y → X → sigma_1 → Y → X → sigma_2 → Y → X → logits
 def bdh(token_id, sigma):
     # Synapse weights
     Gx = state_dict['Gx']
     Gy = state_dict['Gy']
     Gs = state_dict['Gs']
 
-    # What this token adds to the memory
-    sigma_change = [Value(0)] * len(synapses)
+    # The memory for the next token
+    new_sigma = []
 
     # The token activates some neurons.
     Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
     # These neurons activate other neurons
     X = [x.relu() for x in propagate(Gx, Y)]
 
-    for _ in range(n_layer):
-        # 1) Memory update: X, Y → sigma_change.
-        # The synapse from i to j gets stronger if X[i] and Y[j] are active together (Hebbian learning).
-        # Only the next token sees this write
-        for s, (i, j) in enumerate(synapses):
-            if X[i].data > 0 and Y[j].data > 0:
-                sigma_change[s] = sigma_change[s] + X[i] * Y[j] * Gs[s].relu()
-
-        # 2) Attention: X, sigma → A.
+    for layer in range(n_layer):
+        # 1) Attention: X, sigma → A.
         # Recall from memory the Ys of past tokens that are relevant to the current token.
         # Relevant means that the past X is similar to the current X
-        A = rmsnorm(propagate(sigma, X))
+        A = rmsnorm(propagate(sigma[layer], X))
+
+        # 2) Memory update: X, Y → new_sigma.
+        # The synapse from i to j gets stronger if X[i] and Y[j] are active together (Hebbian learning).
+        # Only the next token sees this write
+        sigma_change = [Value(0)] * len(synapses)
+        for s, (i, j) in enumerate(synapses):
+            if X[i].data > 0 and Y[j].data > 0:
+                sigma_change[s] = X[i] * Y[j] * Gs[s].relu()
+        new_sigma.append([(s + n) * decay[layer] for s, n in zip(sigma[layer], sigma_change)])
+
         # 3) Select: A, X → Y.
         # The attention proposes neurons, but only neurons that are active in X can fire
         proposed = [p.relu() for p in propagate(Gy, A)]
         Y = rmsnorm([p * x for p, x in zip(proposed, X)])
+
         # 4) Activate: Y → X.
         # The active neurons in Y activate more neurons in X
         X_change = [x.relu() for x in propagate(Gx, Y)]
         X = [x + change for x, change in zip(X, X_change)]
 
-    # Update sigma for the next token and apply decay
-    sigma = [(s + n) * decay for s, n in zip(sigma, sigma_change)]
-
     # Calculate a score for each possible next token
     logits = linear(state_dict['lm_head'], rmsnorm(X))
 
-    return logits, sigma, Y
+    return logits, new_sigma, Y
 
 # Adam optimizer params
 learning_rate = 0.01
@@ -242,7 +248,7 @@ for step in range(num_steps):
     n = min(block_size, len(tokens) - 1)
 
     # Forward pass: predict each next token, the memory is empty at the start of each name
-    sigma = [Value(0)] * len(synapses)
+    sigma = [[Value(0)] * len(synapses) for _ in range(n_layer)]
     losses, n_active = [], 0
     for pos_id in range(n):
         token_id, target_id = tokens[pos_id], tokens[pos_id + 1]
@@ -278,7 +284,7 @@ for step in range(num_steps):
 temperature = 0.5
 print("\n--- generated names ---")
 for sample_idx in range(20):
-    sigma = [Value(0)] * len(synapses)
+    sigma = [[Value(0)] * len(synapses) for _ in range(n_layer)]
     token_id = BOS
     sample = []
     for pos_id in range(block_size):

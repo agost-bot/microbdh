@@ -30,30 +30,30 @@ import torch.nn.functional as F
 if not __debug__:
     raise SystemExit('the checks use assert: run them without -O and without PYTHONOPTIMIZE')
 
-N_NEURON, N_SYNAPSE, N_LAYER, DECAY = 64, 16, 2, 0.5 # the same values as in microbdh.py
+N_NEURON, N_SYNAPSE, N_LAYER, DECAY = 64, 16, 2, (0.3, 0.97) # the same values as in microbdh.py
 
 def rmsnorm(x):
     return x * ((x * x).mean(-1, keepdim=True) + 1e-5) ** -0.5
 
 # --- the models: a function mapping parameters and tokens (batch, time) to logits (batch, time, vocab) ---
 
-def bdh(P, tokens, n_layer=N_LAYER, decay=DECAY, norm=rmsnorm, stats=None):
+def bdh(P, tokens, n_layer=N_LAYER, decay=DECAY, norm=rmsnorm, key=lambda X: X, stats=None):
     """Eq. 6 with full matrices. Row = target neuron i, column = source neuron j. P['mask'] is 1 where a synapse exists."""
     mask = P['mask']
     Gx, Gy, Gs = P['Gx'] * mask, P['Gy'] * mask, P['Gs'].relu() * mask
     B, T = tokens.shape
-    sigma, logits = torch.zeros(B, *mask.shape, dtype=mask.dtype), []
+    sigma, logits = [torch.zeros(B, *mask.shape, dtype=mask.dtype)] * n_layer, [] # one memory for each layer
     for t in range(T):
         Y = norm(P['wte'][tokens[:, t]].relu())
         X = (Y @ Gx.T).relu()
-        new = 0
-        for _ in range(n_layer):
-            A = (sigma @ X[:, :, None])[:, :, 0]
-            new = new + Y[:, :, None] * X[:, None, :] * Gs
+        new_sigma = []
+        for layer in range(n_layer):
+            A = (sigma[layer] @ key(X)[:, :, None])[:, :, 0]
+            new_sigma.append((sigma[layer] + Y[:, :, None] * key(X)[:, None, :] * Gs) * decay[layer])
             Y = norm((norm(A) @ Gy.T).relu() * X)
             if stats is not None: stats.append((t, X, Y))
             X = X + (Y @ Gx.T).relu()
-        sigma = (sigma + new) * decay
+        sigma = new_sigma
         logits.append(norm(X) @ P['lm_head'].T)
     return torch.stack(logits, 1)
 
@@ -121,7 +121,7 @@ def train(model, P, names, chars, num_steps):
 VARIANTS = { # name: (model, parameter init, options)
     'microgpt': (gpt, init_gpt, {}),
     'microbdh': (bdh, init_bdh, {}),
-    'microbdh without memory (decay = 0)': (bdh, init_bdh, {'decay': 0.0}),
+    'microbdh without memory (decay = 0)': (bdh, init_bdh, {'decay': (0.0, 0.0)}),
     'microbdh without rmsnorm': (bdh, init_bdh, {'norm': lambda x: x}),
 }
 
