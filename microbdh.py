@@ -172,41 +172,49 @@ def propagate(weights, signal):
 # - Input: token → Y → X
 # - Each layer: X → sigma → Y → X
 # - Output: X → logits
+# With 2 layers:
+#   token → Y → X → sigma → Y → X → sigma → Y → X → logits
 def bdh(token_id, sigma):
     # Synapse weights
     Gx = state_dict['Gx']
     Gy = state_dict['Gy']
     Gs = state_dict['Gs']
 
-    # The token activates some neurons.
-    Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
-    # These neurons send signals to other neurons
-    X = [x.relu() for x in propagate(Gx, Y)]
-
     # What this token adds to the memory
     sigma_change = [Value(0)] * len(synapses)
 
+    # The token activates some neurons.
+    Y = rmsnorm([w.relu() for w in state_dict['wte'][token_id]])
+    # These neurons activate other neurons
+    X = [x.relu() for x in propagate(Gx, Y)]
+
     for _ in range(n_layer):
-        # 1) Read sigma (this is attention): A is a weighted sum of the Ys of the past tokens.
-        # The weight of each past Y is the similarity (dot product) between its X and the current X
-        A = rmsnorm(propagate(sigma, X))
-        # 2) Prepare the write to sigma (only the next token sees it): the synapse from i to j
-        # gets stronger if X[i] and Y[j] are active together (Hebbian learning)
+        # 1) Hebbian learning: X, Y → sigma_change.
+        # The synapse from i to j gets stronger if X[i] and Y[j] are active together.
+        # Only the next token sees this write
         for s, (i, j) in enumerate(synapses):
             if X[i].data > 0 and Y[j].data > 0:
                 sigma_change[s] = sigma_change[s] + X[i] * Y[j] * Gs[s].relu()
-        # 3) Select: the attention proposes neurons, but only neurons that are active in X can fire
+
+        # 2) Attention: X, sigma → A.
+        A = rmsnorm(propagate(sigma, X))
+        # 3) Select: A, X → Y.
+        # The attention proposes neurons, but only neurons that are active in X can fire
         proposed = [p.relu() for p in propagate(Gy, A)]
         Y = rmsnorm([p * x for p, x in zip(proposed, X)])
-        # 4) Send: the selected neurons activate more neurons
+        # 4) Activate: Y → X.
+        # The active neurons in Y activate more neurons in X.
+        # X has no normalization, as in Eq. 8 of the paper.
+        # Thus a token with a large X writes more to sigma than a token with a small X
         X_change = [x.relu() for x in propagate(Gx, Y)]
-        # X has no normalization, as in Eq. 8 of the paper. 
-        # Its scale has an effect only on the write to sigma
         X = [x + change for x, change in zip(X, X_change)]
 
     # Only the next token sees the new memory, and old memories fade
     sigma = [(s + n) * decay for s, n in zip(sigma, sigma_change)]
+
+    # Calculate a score for each possible next token
     logits = linear(state_dict['lm_head'], rmsnorm(X))
+
     return logits, sigma, Y
 
 # Adam optimizer params
@@ -247,13 +255,15 @@ for step in range(num_steps):
     # Backward pass: calculate the gradients of the loss with respect to all parameters
     loss.backward()
 
-    # Update the parameters with Adam, the learning rate decreases linearly to zero
+    # Update the parameters with Adam (Adaptive Moment Estimation).
+    # The learning rate decreases linearly to zero
     lr_t = learning_rate * (1 - step / num_steps)
     for i, p in enumerate(params):
         m[i] = beta1 * m[i] + (1 - beta1) * p.grad
         v[i] = beta2 * v[i] + (1 - beta2) * p.grad ** 2
         m_hat = m[i] / (1 - beta1 ** (step + 1))
         v_hat = v[i] / (1 - beta2 ** (step + 1))
+        # Move the parameter in the direction that usually makes the loss smaller
         p.data -= lr_t * m_hat / (v_hat ** 0.5 + eps_adam)
         p.grad = 0
 

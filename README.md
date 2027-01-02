@@ -32,14 +32,14 @@ BDH is a graph. The nodes are neurons, and the edges are synapses. Each synapse 
 
 `X` and `Y` hold the activity of the neurons. The values are never negative, and most of them are zero. Neurons with a zero value send nothing.
 
-For each token, the token first activates some neurons (`Y`), and these neurons send signals to others (`X`). Then each layer does four steps:
+Each token first activates some neurons (`Y`), and these neurons activate others (`X`). Then each layer does four steps:
 
 | Step | Code | Eq. 6 |
 |---|---|---|
 | **Read** the memory | `A = rmsnorm(propagate(sigma, X))` | $`\sigma_{t-1} \times x_{t,l}`$ |
 | **Write** to the memory | `sigma_change[i, j] += X[i] * Y[j] * relu(Gs[i, j])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
 | **Select** neurons | `Y = rmsnorm(relu(propagate(Gy, A)) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
-| **Send** signals | `X = X + relu(propagate(Gx, Y))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
+| **Activate** neurons | `X = X + relu(propagate(Gx, Y))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
 
 The symbols in the formulas, here and in the rest of this file:
 
