@@ -36,10 +36,10 @@ Each token first activates some neurons (`Y`), and these neurons activate others
 
 | Step | Code | Eq. 6 |
 |---|---|---|
-| **Read** the memory | `A = rmsnorm(propagate(sigma, X))` | $`\sigma_{t-1} \times x_{t,l}`$ |
-| **Write** to the memory | `sigma_change[i, j] += X[i] * Y[j] * relu(Gs[i, j])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
-| **Select** neurons | `Y = rmsnorm(relu(propagate(Gy, A)) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
-| **Activate** neurons | `X = X + relu(propagate(Gx, Y))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
+| **Hebbian learning**: write to the memory | `sigma_change[i, j] += X[i] * Y[j] * relu(Gs[i, j])` | $`(y_{t,l-1} \times x_{t,l}^T) \odot G_s`$ |
+| **Attention**: read the memory | `A = rmsnorm(propagate(sigma, X))` | $`\sigma_{t-1} \times x_{t,l}`$ |
+| **Select**: choose neurons | `Y = rmsnorm(relu(propagate(Gy, A)) * X)` | $`y_{t,l} = (G_y \times \sigma_{t-1} \times x_{t,l})_+ \odot x_{t,l}`$ |
+| **Activate**: activate more neurons | `X = X + relu(propagate(Gx, Y))` | $`x_{t,l+1} = x_{t,l} + (G_x \times y_{t,l})_+`$ |
 
 The symbols in the formulas, here and in the rest of this file:
 
@@ -53,9 +53,9 @@ Two operations are in the code but not in Eq. 6. `rmsnorm` keeps the activity at
 
 `sigma_change` starts at zero for each token. After the last layer, `sigma = (sigma + sigma_change) * decay`. Thus a token reads only what earlier tokens wrote.
 
-The write step is Hebbian learning: a synapse gets stronger when the neurons at its two ends are active together.
+The first step is Hebbian learning: a synapse gets stronger when the neurons at its two ends are active together.
 
-### The read step is attention
+### Why the second step is attention
 
 Suppose that all neurons are connected, that there is one layer, and that $`G_s = 1`$. Let $`x_s`$ and $`y_s`$ be the `X` and `Y` of token $`s`$. Each token adds one matrix to the memory, and this matrix fades with each later token. Thus the memory that token $`t`$ reads is a sum over all earlier tokens:
 
@@ -63,7 +63,7 @@ Suppose that all neurons are connected, that there is one layer, and that $`G_s 
 \sigma_{t-1} = \sum_{s < t} \text{decay}^{\,t-s} \; (y_s \times x_s^T)
 ```
 
-The read step multiplies this memory by $`x_t`$. In each term, $`x_s^T \times x_t`$ is a single number, the dot product $`x_s \cdot x_t`$:
+The attention step multiplies this memory by $`x_t`$. In each term, $`x_s^T \times x_t`$ is a single number, the dot product $`x_s \cdot x_t`$:
 
 ```math
 \sigma_{t-1} \times x_t = \sum_{s < t} \underbrace{\text{decay}^{\,t-s}}_{\text{how recent}} \; \underbrace{(x_s \cdot x_t)}_{\text{how similar}} \; \underbrace{y_s}_{\text{value}}
@@ -114,7 +114,7 @@ Loss on 1,000 names that the models did not see in training (mean of 8 seeds, wi
 
 - **The memory is useful:** without it, microbdh is worse than the counts of letter pairs.
 - **Few neurons are active:** after 1,000 steps, 26% to 42% of `X` and 12% to 19% of `Y` are active, depending on the layer.
-- **The keys overlap:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.54 in layer 1 and 0.72 in layer 2. Attention can select one past token only if the keys are different, so a large overlap makes the read step less selective.
+- **The keys overlap:** the `X` of a token and the `X` of the token before it have a cosine similarity of 0.54 in layer 1 and 0.72 in layer 2. Attention can select one past token only if the keys are different, so a large overlap makes the attention step less selective.
 
 ## Checks
 
